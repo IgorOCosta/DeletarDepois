@@ -1,0 +1,21 @@
+# Imagem base com PowerShell Core.
+# Usamos PowerShell porque o profiler principal foi escrito em .ps1.
+FROM mcr.microsoft.com/powershell:7.4-alpine-3.20
+
+# Diretório onde os scripts vão ficar dentro do container.
+WORKDIR /app
+
+# Copia o script que faz uma coleta:
+# - lê dashboards pela API do Grafana;
+# - percorre os panels;
+# - executa as queries contra o Prometheus;
+# - envia as métricas para o Pushgateway.
+COPY profile-grafana-panels.ps1 /app/profile-grafana-panels.ps1
+
+# Copia o wrapper que executa o profiler em loop.
+# Por padrão, ele roda uma coleta e depois dorme 600 segundos.
+COPY run-panel-profiler-loop.ps1 /app/run-panel-profiler-loop.ps1
+
+# Comando padrão do container.
+# Esses parâmetros podem ser sobrescritos no docker-compose.yml se necessário.
+CMD ["pwsh", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "/app/run-panel-profiler-loop.ps1", "-RangeMinutes", "5", "-StepSeconds", "60", "-Top", "20", "-IntervalSeconds", "600"]

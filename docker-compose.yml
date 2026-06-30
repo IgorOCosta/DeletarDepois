@@ -1,0 +1,153 @@
+
+services:
+  # ===========================
+  # PROMETHEUS
+  # ===========================
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+    restart: always
+    networks:
+      - monitoring
+
+  # ===========================
+  # PUSHGATEWAY (Batch Metrics)
+  # ===========================
+  pushgateway:
+    image: prom/pushgateway:latest
+    container_name: pushgateway
+    ports:
+      - "9091:9091"
+    restart: always
+    networks:
+      - monitoring
+
+  # ===========================
+  # GRAFANA PANEL PROFILER
+  # ===========================
+  grafana-panel-profiler:
+    image: mcr.microsoft.com/powershell:7.4-alpine-3.20
+    # Se preferir gerar uma imagem propria do profiler, troque o "image" acima
+    # pelo build abaixo. O Dockerfile comentado fica em:
+    # ./tools/Dockerfile.grafana-panel-profiler
+    #
+    # build:
+    #   context: ./tools
+    #   dockerfile: Dockerfile.grafana-panel-profiler
+    container_name: grafana_panel_profiler
+    volumes:
+      - ./tools/profile-grafana-panels.ps1:/app/profile-grafana-panels.ps1:ro
+      - ./tools/run-panel-profiler-loop.ps1:/app/run-panel-profiler-loop.ps1:ro
+      - ./grafana_logs:/var/log/grafana
+    command:
+      - pwsh
+      - -NoLogo
+      - -NoProfile
+      - -ExecutionPolicy
+      - Bypass
+      - -File
+      - /app/run-panel-profiler-loop.ps1
+      - -RangeMinutes
+      - "5"
+      - -StepSeconds
+      - "60"
+      - -Top
+      - "20"
+      - -IntervalSeconds
+      - "600"
+    restart: always
+    networks:
+      - monitoring
+    depends_on:
+      - grafana
+      - prometheus
+      - pushgateway
+
+  # ===========================
+  # LOKI (Log Aggregator)
+  # ===========================
+  loki:
+    image: grafana/loki:2.9.3
+    container_name: loki
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./loki/loki-config.yml:/etc/loki/local-config.yml
+      - loki_data:/loki
+    command: -config.file=/etc/loki/local-config.yml
+    restart: always
+    networks:
+      - monitoring
+
+  # ===========================
+  # ALLOY (Log Shipper)
+  # ===========================
+  alloy:
+    image: grafana/alloy:v1.17.0
+    container_name: alloy
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - ./grafana_logs:/var/log/grafana:ro
+      - alloy_data:/var/lib/alloy/data
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+      - /etc/alloy/config.alloy
+    ports:
+      - "12345:12345"
+    restart: always
+    networks:
+      - monitoring
+    depends_on:
+      - loki
+
+  # ===========================
+  # GRAFANA
+  # ===========================
+  grafana:
+    image: grafana/grafana:12.2.8-security-04
+    container_name: grafana_prometheus
+    user: "0:0"
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      # =========================
+      # LOGGING
+      # =========================
+      - GF_LOG_LEVEL=debug
+      - GF_LOG_MODE=console file
+      - GF_ALERTING_PROVISIONING_ENABLED=true
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana_logs:/var/log/grafana
+    restart: always
+    networks:
+      - monitoring
+    depends_on:
+      - prometheus
+      - loki
+
+volumes:
+  grafana_data:
+  prometheus_data:
+  loki_data:
+  alloy_data:
+
+networks:
+  monitoring:
+    driver: bridge

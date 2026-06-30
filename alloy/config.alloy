@@ -1,0 +1,66 @@
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
+
+local.file_match "grafana" {
+  path_targets = [
+    {
+      __path__   = "/var/log/grafana/grafana.log",
+      job        = "grafana",
+      container  = "grafana_prometheus",
+    },
+  ]
+}
+
+local.file_match "grafana_panel_profiler" {
+  path_targets = [
+    {
+      __path__   = "/var/log/grafana/panel-profiler.log",
+      job        = "grafana-panel-profiler",
+      container  = "grafana_prometheus",
+    },
+  ]
+}
+
+loki.source.file "grafana" {
+  targets    = local.file_match.grafana.targets
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.source.file "grafana_panel_profiler" {
+  targets    = local.file_match.grafana_panel_profiler.targets
+  forward_to = [loki.process.grafana_panel_profiler.receiver]
+}
+
+loki.process "grafana_panel_profiler" {
+  forward_to = [loki.write.default.receiver]
+
+  stage.logfmt {
+    mapping = {
+      kind            = "",
+      dashboard_uid   = "",
+      dashboard_title = "",
+      folder          = "",
+      panel_id        = "",
+      panel_title     = "",
+      panel_type      = "",
+      ref_id          = "",
+      datasource_uid  = "",
+      duration_ms     = "",
+      status          = "",
+      series          = "",
+      error           = "",
+    }
+  }
+
+  stage.labels {
+    values = {
+      kind          = "",
+      status        = "",
+      dashboard_uid = "",
+      panel_id      = "",
+    }
+  }
+}
